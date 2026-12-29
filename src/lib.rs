@@ -48,7 +48,7 @@ mod stream;
 /// assert_ne!(-3, 3);
 /// ```
 pub trait Collate: Sized + Eq {
-    type Value;
+    type Value: ?Sized;
 
     /// Return the collation of the `left` value relative to the `right` value.
     fn cmp(&self, left: &Self::Value, right: &Self::Value) -> Ordering;
@@ -65,12 +65,12 @@ impl<C: Collate> CollateRef<C::Value> for C {
     }
 }
 
-/// A generic collator for any type `T: Ord`.
-pub struct Collator<T> {
+/// A generic collator for any type `T: Ord + ?Sized`.
+pub struct Collator<T: ?Sized> {
     phantom: PhantomData<T>,
 }
 
-impl<T> Default for Collator<T> {
+impl<T: ?Sized> Default for Collator<T> {
     fn default() -> Self {
         Self {
             phantom: PhantomData,
@@ -78,15 +78,15 @@ impl<T> Default for Collator<T> {
     }
 }
 
-impl<T> Clone for Collator<T> {
+impl<T: ?Sized> Clone for Collator<T> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<T> Copy for Collator<T> {}
+impl<T: ?Sized> Copy for Collator<T> {}
 
-impl<T> PartialEq for Collator<T> {
+impl<T: ?Sized> PartialEq for Collator<T> {
     fn eq(&self, _other: &Self) -> bool {
         // this collator has no configuration state, and therefore must be identical
         // to any other collator of the same type
@@ -94,9 +94,9 @@ impl<T> PartialEq for Collator<T> {
     }
 }
 
-impl<T> Eq for Collator<T> {}
+impl<T: ?Sized> Eq for Collator<T> {}
 
-impl<T: Ord> Collate for Collator<T> {
+impl<T: Ord + ?Sized> Collate for Collator<T> {
     type Value = T;
 
     fn cmp(&self, left: &Self::Value, right: &Self::Value) -> Ordering {
@@ -188,7 +188,7 @@ impl From<Ordering> for Overlap {
 /// For standard ranges and borrowed bounds, empty ranges are contained by every
 /// range but have no intersection, including with themselves. Their comparison
 /// returns [`Overlap::Empty`] rather than [`Overlap::Equal`].
-pub trait OverlapsRange<T, C: Collate> {
+pub trait OverlapsRange<T: ?Sized, C: Collate> {
     /// Check whether `other` lies entirely within `self` according to the given `collator`.
     #[inline]
     fn contains(&self, other: &T, collator: &C) -> bool {
@@ -256,9 +256,22 @@ where
     }
 }
 
+impl<C: Collate> OverlapsRange<RangeFull, C> for RangeFull {
+    fn contains(&self, _other: &RangeFull, _collator: &C) -> bool {
+        true
+    }
+
+    fn overlaps(&self, _other: &RangeFull, _collator: &C) -> Overlap {
+        Overlap::Equal
+    }
+}
+
 macro_rules! overlaps_range {
     ($l:ty, $r:ty) => {
-        impl<C: Collate> OverlapsRange<$r, C> for $l {
+        impl<C: Collate> OverlapsRange<$r, C> for $l
+        where
+            C::Value: Sized,
+        {
             fn contains(&self, other: &$r, collator: &C) -> bool {
                 contains_bounds(
                     collator,
@@ -278,6 +291,8 @@ macro_rules! overlaps_range {
 
 macro_rules! overlaps_ranges {
     ([$($all:ty),+]; $left:ty $(, $rest:ty)*) => {
+        overlaps_range!($left, RangeFull);
+        overlaps_range!(RangeFull, $left);
         $(overlaps_range!($left, $all);)+
         overlaps_ranges!([$($all),+]; $($rest),*);
     };
@@ -290,7 +305,6 @@ macro_rules! overlaps_ranges {
 overlaps_ranges!(
     (Bound<C::Value>, Bound<C::Value>),
     Range<C::Value>,
-    RangeFull,
     RangeFrom<C::Value>,
     RangeInclusive<C::Value>,
     RangeTo<C::Value>,
@@ -298,7 +312,7 @@ overlaps_ranges!(
 );
 
 /// Range-value comparison methods
-pub trait OverlapsValue<T, C: Collate> {
+pub trait OverlapsValue<T: ?Sized, C: Collate> {
     /// Return `true` if this range contains `value` according to `collator`.
     fn contains_value(&self, value: &T, collator: &C) -> bool {
         !matches!(
@@ -309,6 +323,24 @@ pub trait OverlapsValue<T, C: Collate> {
 
     /// Return `true` if this range overlaps `value` according to `collator`.
     fn overlaps_value(&self, value: &T, collator: &C) -> Overlap;
+}
+
+impl<T: ?Sized, C> OverlapsValue<T, C> for RangeFull
+where
+    C: CollateRef<T>,
+{
+    fn overlaps_value(&self, value: &T, collator: &C) -> Overlap {
+        overlaps_value(self, value, collator)
+    }
+}
+
+impl<T: ?Sized, C> OverlapsValue<T, C> for (Bound<&T>, Bound<&T>)
+where
+    C: CollateRef<T>,
+{
+    fn overlaps_value(&self, value: &T, collator: &C) -> Overlap {
+        overlaps_value(self, value, collator)
+    }
 }
 
 macro_rules! overlaps_value {
@@ -326,14 +358,13 @@ macro_rules! overlaps_value {
 
 overlaps_value!((Bound<T>, Bound<T>));
 overlaps_value!(Range<T>);
-overlaps_value!(RangeFull);
 overlaps_value!(RangeFrom<T>);
 overlaps_value!(RangeInclusive<T>);
 overlaps_value!(RangeTo<T>);
 overlaps_value!(RangeToInclusive<T>);
 
 #[inline]
-fn cmp_bound<'a, T, C>(
+fn cmp_bound<'a, T: ?Sized, C>(
     collator: &'a C,
     left: Bound<&'a T>,
     right: Bound<&'a T>,
@@ -365,7 +396,7 @@ where
     }
 }
 
-fn empty_bounds<T, C>(collator: &C, start: Bound<&T>, end: Bound<&T>) -> bool
+fn empty_bounds<T: ?Sized, C>(collator: &C, start: Bound<&T>, end: Bound<&T>) -> bool
 where
     C: CollateRef<T>,
 {
@@ -381,7 +412,7 @@ where
     }
 }
 
-fn contains_bounds<T, C>(
+fn contains_bounds<T: ?Sized, C>(
     collator: &C,
     left_start: Bound<&T>,
     left_end: Bound<&T>,
@@ -398,11 +429,11 @@ where
         )
 }
 
-fn overlaps<T, C, L, R>(collator: &C, left: &L, right: &R) -> Overlap
+fn overlaps<T: ?Sized, C, L, R>(collator: &C, left: &L, right: &R) -> Overlap
 where
     C: CollateRef<T>,
-    L: RangeBounds<T>,
-    R: RangeBounds<T>,
+    L: RangeBounds<T> + ?Sized,
+    R: RangeBounds<T> + ?Sized,
 {
     overlaps_bounds(
         collator,
@@ -413,7 +444,7 @@ where
     )
 }
 
-fn overlaps_bounds<T, C>(
+fn overlaps_bounds<T: ?Sized, C>(
     collator: &C,
     left_start: Bound<&T>,
     left_end: Bound<&T>,
@@ -485,10 +516,10 @@ where
 }
 
 #[inline]
-fn overlaps_value<T, C, R>(range: &R, value: &T, collator: &C) -> Overlap
+fn overlaps_value<T: ?Sized, C, R>(range: &R, value: &T, collator: &C) -> Overlap
 where
     C: CollateRef<T>,
-    R: RangeBounds<T>,
+    R: RangeBounds<T> + ?Sized,
 {
     if empty_bounds(collator, range.start_bound(), range.end_bound()) {
         return Overlap::Empty;

@@ -33,7 +33,7 @@ impl MergeQueue {
     /// Queue a source after supplying its ready head.
     ///
     /// Calling this again for an already queued source leaves one entry for it.
-    pub fn push<'a, T: 'a, C: CollateRef<T>>(
+    pub fn push<'a, T: ?Sized + 'a, C: CollateRef<T>>(
         &mut self,
         input: usize,
         head: impl Fn(usize) -> &'a T,
@@ -44,7 +44,7 @@ impl MergeQueue {
     }
 
     /// Dequeue the first source before consuming or replacing its head.
-    pub fn pop<'a, T: 'a, C: CollateRef<T>>(
+    pub fn pop<'a, T: ?Sized + 'a, C: CollateRef<T>>(
         &mut self,
         head: impl Fn(usize) -> &'a T,
         collator: &C,
@@ -56,7 +56,7 @@ impl MergeQueue {
 
     // Cache the earliest source in each subtree. Only the changed source's
     // root path needs recomputing, keeping each push/pop logarithmic in inputs.
-    fn set<'a, T: 'a, C: CollateRef<T>>(
+    fn set<'a, T: ?Sized + 'a, C: CollateRef<T>>(
         &mut self,
         input: usize,
         value: Option<usize>,
